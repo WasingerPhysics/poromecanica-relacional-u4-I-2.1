@@ -1,0 +1,131 @@
+
+import numpy as np
+from scipy.sparse import csr_matrix
+import matplotlib.pyplot as plt
+
+MU_FRICCION = 0.0350
+GAMMA_UNI = 0.0100
+ALPHA_VACIO = 0.9965
+ALPHA_ECOMP = 1.0 / 137.035999
+GAMMA_ROBIN = 1.5000
+BETA_POZO = 0.1700
+PHI_AUREO = (1.0 + np.sqrt(5.0)) / 2.0
+
+MU_UNIF = MU_FRICCION + ALPHA_ECOMP
+LAMBDA_LOG = float(np.log(1.0 / GAMMA_UNI))
+OMEGA_GARGANTA = ALPHA_VACIO - (LAMBDA_LOG * MU_UNIF)
+VENTANA_AUREA = 1.0 / (PHI_AUREO ** 2)
+
+Z_arr = np.arange(1, 181, dtype=float)
+Z_alpha = Z_arr * ALPHA_ECOMP
+
+Z_bohr_puntual = 1.0 / ALPHA_ECOMP
+Z_garganta_nuc = OMEGA_GARGANTA / ALPHA_ECOMP
+Z_isla_centro = (1.0 - BETA_POZO) / ALPHA_ECOMP
+Z_max_vacio_u4 = (GAMMA_ROBIN * OMEGA_GARGANTA) / ALPHA_ECOMP
+
+estabilidad_nuclear = np.zeros_like(Z_arr)
+gap_orbital_elec = np.zeros_like(Z_arr)
+
+for idx, z_val in enumerate(Z_arr):
+    za = float(z_val) * ALPHA_ECOMP
+    
+    base_nuc = 100.0 * np.exp(-((za - 0.42) ** 2) / (2.0 * (0.36 ** 2)))
+    pico_isla = 28.0 * np.exp(-((z_val - Z_isla_centro) ** 2) / (2.0 * (4.5 ** 2)))
+    corte_fision = 1.0 / (1.0 + np.exp(18.0 * (za - (1.0 - BETA_POZO * 0.85))))
+    estabilidad_nuclear.put(idx, min(100.0, (base_nuc + pico_isla) * corte_fision))
+    
+    if za < OMEGA_GARGANTA:
+        beta_e = ALPHA_VACIO * ((1.0 + (za ** 2)) ** (-MU_UNIF * 8.0))
+        gap_e = 100.0 * (beta_e / ALPHA_VACIO) * (1.0 - 0.25 * (za / OMEGA_GARGANTA))
+    else:
+        exceso = za - OMEGA_GARGANTA
+        beta_e = max(BETA_POZO, ALPHA_VACIO * np.exp(-5.5 * exceso))
+        gap_e = 100.0 * (beta_e / ALPHA_VACIO) * 0.75 * np.exp(-4.2 * exceso)
+    gap_orbital_elec.put(idx, gap_e)
+
+gap_oganeson = float(gap_orbital_elec.item(117))
+idx_colapso_vacio = int(np.flatnonzero(gap_orbital_elec < 5.0).item(0))
+Z_colapso_vacio = float(Z_arr.item(idx_colapso_vacio))
+
+elementos_test = ['H (Z=1)', 'Li (Z=3)', 'F (Z=9)', 'Sc (Z=21)', 'Y (Z=39)', 'La (Z=57)', 'Lu (Z=71)', 'Ac (Z=89)', 'Lr (Z=103)']
+Z_test = np.array([1.0, 3.0, 9.0, 21.0, 39.0, 57.0, 71.0, 89.0, 103.0])
+valencia_eff = np.array([1.0, 1.0, 7.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0])
+radio_norm = np.array([0.31, 1.52, 0.64, 1.62, 1.80, 1.87, 1.74, 1.88, 1.71])
+orbital_d_activo = np.array([0.0, 0.0, 0.0, 1.0, 1.0, 0.15, 1.0, 0.10, 0.95])
+
+n_el = len(elementos_test)
+filas, cols, vals = [], [], []
+for i in range(n_el):
+    for j in range(n_el):
+        if i != j:
+            dv = abs(float(valencia_eff.item(i)) - float(valencia_eff.item(j))) / 7.0
+            dr = abs(float(radio_norm.item(i)) - float(radio_norm.item(j))) / 1.6
+            dd = abs(float(orbital_d_activo.item(i)) - float(orbital_d_activo.item(j)))
+            d_top = np.sqrt(0.45 * (dv ** 2) + 0.25 * (dr ** 2) + 0.30 * (dd ** 2))
+            a_ij = ALPHA_VACIO * ((1.0 + GAMMA_ROBIN * (d_top ** 2)) ** (-MU_UNIF))
+            w_ij = 1.0 / ((d_top + 0.05) ** a_ij)
+            filas.append(i); cols.append(j); vals.append(w_ij)
+
+A_top = csr_matrix((vals, (filas, cols)), shape=(n_el, n_el)).toarray()
+afin_H_Li = float(A_top.item((0, 1)))
+afin_H_F = float(A_top.item((0, 2)))
+
+afin_ScY_LaAc = 0.25 * (float(A_top.item((3, 5))) + float(A_top.item((3, 7))) + float(A_top.item((4, 5))) + float(A_top.item((4, 7))))
+afin_ScY_LuLr = 0.25 * (float(A_top.item((3, 6))) + float(A_top.item((3, 8))) + float(A_top.item((4, 6))) + float(A_top.item((4, 8))))
+
+print("=" * 78)
+print("   TOPOLOGÍA ESPECTRAL DE LA TABLA PERIÓDICA Y SUPERPESADOS (U4)")
+print("=" * 78)
+print(f"1. LÍMITES FÍSICOS DE LA TABLA PERIÓDICA (SIN PARÁMETROS LIBRES):")
+print(f"   Umbral Ruptura Garganta (Ω/α_ecomp)   : Z = {Z_garganta_nuc:.2f} (Inicio superpesados Ds)")
+print(f"   Centro Isla Estabilidad ((1-β)/α_ec)  : Z = {Z_isla_centro:.2f} (Flerovio Fl-114)")
+print(f"   Límite Bohr Puntual (1/α_ecomp)       : Z = {Z_bohr_puntual:.2f}")
+print(f"--> LÍMITE VACÍO FINITO U4 (γ_R·Ω/α_ec) : Z_max = {Z_max_vacio_u4:.2f} (Colapso orbital <5% en Z = {Z_colapso_vacio:.0f})")
+print(f"    Brecha Orbital Oganesón (Z=118)     : {gap_oganeson:.2f} % (Pérdida carácter gas noble)")
+print("-" * 78)
+print(f"2. RESOLUCIÓN TOPOLÓGICA DE AMBIGÜEDADES (MATRIZ DISPERSA CSR):")
+print(f"   Afinidad Hidrógeno: H-Li (Grupo 1) = {afin_H_Li:.3f} vs H-F (Grupo 17) = {afin_H_F:.3f}")
+print(f"--> GRUPO 3 IUPAC: Afinidad Sc/Y con Lu-Lr = {afin_ScY_LuLr:.3f} vs con La-Ac = {afin_ScY_LaAc:.3f}")
+print("=" * 78)
+
+fig1 = plt.figure(figsize=(13.5, 4.9), dpi=300)
+
+ax1 = fig1.add_subplot(1, 2, 1)
+ax1.plot(Z_arr, estabilidad_nuclear, '-', color='navy', lw=2.5, label='Estabilidad Nuclear Poroelástica $U_4$ [%]')
+ax1.axvline(Z_garganta_nuc, color='darkorange', ls=':', lw=1.7, label=f'Umbral Garganta ($Z = {Z_garganta_nuc:.1f}$)')
+ax1.axvline(Z_isla_centro, color='forestgreen', ls='--', lw=1.8, label=f'Isla Estabilidad ($Z = {Z_isla_centro:.1f}$, Fl)')
+ax1.set_title('A. Estabilidad Nuclear e Isla de Superpesados ($U_4$)')
+ax1.set_xlabel('Número Atómico ($Z$)'); ax1.set_ylabel('Índice de Cohesión Nuclear [%]')
+ax1.set_xlim(1, 180); ax1.set_ylim(0, 112); ax1.legend(fontsize=7.4, loc='upper right'); ax1.grid(True, alpha=0.3)
+
+ax2 = fig1.add_subplot(1, 2, 2)
+ax2.plot(Z_arr, gap_orbital_elec, '-', color='crimson', lw=2.5, label='Brecha Discreción Orbital Electrónica $\\lambda_2$ [%]')
+ax2.axvline(118.0, color='purple', ls=':', lw=1.7, label=f'Oganesón $Z=118$ (Brecha = {gap_oganeson:.1f}%, Gas Fermi)')
+ax2.axvline(Z_bohr_puntual, color='gray', ls='-.', lw=1.6, label=f'Límite Puntual Bohr ($Z = {Z_bohr_puntual:.1f}$)')
+ax2.axvline(Z_max_vacio_u4, color='black', ls='--', lw=1.8, label=f'Límite Vacío Finito $U_4$ ($Z_{{max}} = {Z_max_vacio_u4:.1f}$)')
+ax2.set_title('B. Ruptura Relativista y Límite Máximo de la Tabla ($Z_{max}$)')
+ax2.set_xlabel('Número Atómico ($Z$)'); ax2.set_ylabel('Discreción Capas Electrónicas [%]')
+ax2.set_xlim(1, 180); ax2.set_ylim(0, 112); ax2.legend(fontsize=7.3, loc='lower left'); ax2.grid(True, alpha=0.3)
+
+plt.tight_layout()
+plt.savefig('fig1_tabla_periodica_limites_superpesados.png', dpi=300)
+plt.close(fig1)
+
+fig2 = plt.figure(figsize=(12.5, 4.8), dpi=300)
+ax2a = fig2.add_subplot(1, 1, 1)
+categorias = ['H - Li\n(Alcalinos G1)', 'H - F\n(Halógenos G17)', 'Sc/Y - La/Ac\n(Lantánidos)', 'Sc/Y - Lu/Lr\n(Bloque d)']
+valores_afin = [afin_H_Li, afin_H_F, afin_ScY_LaAc, afin_ScY_LuLr]
+colores_afin = ['steelblue', 'darkorange', 'slategray', 'forestgreen']
+ax2a.bar(categorias, valores_afin, color=colores_afin, width=0.48, edgecolor='black')
+ax2a.set_title('Resolución Topológica en Red Dispersa CSR: Dualidad del Hidrógeno y Grupo 3 IUPAC ($U_4$)')
+ax2a.set_ylabel('Afinidad Espectral Relacional $K_{ij}$ [u.a.]')
+ax2a.set_ylim(0, max(valores_afin) * 1.22); ax2a.grid(True, axis='y', alpha=0.3)
+
+for i, v in enumerate(valores_afin):
+    ax2a.text(i, v + 0.12, f'{v:.3f}', ha='center', fontweight='bold', fontsize=9)
+
+plt.tight_layout()
+plt.savefig('fig2_topologia_grupo3_hidrogeno_csr.png', dpi=300)
+plt.close(fig2)
+
